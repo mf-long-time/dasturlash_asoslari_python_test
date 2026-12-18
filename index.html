@@ -20,6 +20,8 @@ body{font-family:"Segoe UI",Arial,Helvetica,sans-serif;background:var(--bg);colo
 .panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin-top:14px;box-shadow:0 4px 14px rgba(15,23,42,.05)}
 .panel h2{margin:0 0 12px;font-size:19px;color:var(--navy)}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.row3{display:grid;grid-template-columns:1fr 1fr 180px;gap:14px}
+input.bad{border-color:var(--red);background:#fff5f5}
 label.f{display:block;font-weight:600;font-size:14px;color:#334155}
 input[type=text],select{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:10px;font-size:15px;background:#fff;margin-top:5px;font-family:inherit}
 input[type=text]:focus,select:focus{outline:2px solid var(--blue);border-color:transparent}
@@ -44,6 +46,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .warn{background:#fffbeb;border:1px solid #fcd34d;color:#92400e;border-radius:10px;padding:10px 12px;font-size:14px;margin-top:10px}
 .err{color:var(--red);font-size:14px;font-weight:600;min-height:20px;margin-top:8px}
 .hide{display:none!important}
+.err:empty{display:none}
 
 /* Test */
 .bar{position:sticky;top:0;z-index:5;background:var(--navy);color:#fff;border-radius:0 0 14px 14px;padding:10px 14px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
@@ -97,7 +100,7 @@ code.i{font-family:Consolas,"Courier New",monospace;background:#eef2f7;border:1p
 
 .footer{text-align:center;color:var(--muted);font-size:13px;padding:22px}
 @media(max-width:760px){
-  .row,.topics{grid-template-columns:1fr}
+  .row,.row3,.topics{grid-template-columns:1fr}
   .wrap{padding:10px}
   .qtext{font-size:17px}
   pre.code{font-size:14.5px}
@@ -117,14 +120,18 @@ code.i{font-family:Consolas,"Courier New",monospace;background:#eef2f7;border:1p
   <section id="setup">
     <div class="panel">
       <h2>Talaba ma’lumotlari</h2>
-      <div class="row">
-        <label class="f">Familiya va ism
-          <input type="text" id="name" placeholder="Masalan: Aliyev Sardor" autocomplete="name" maxlength="60">
+      <div class="row3">
+        <label class="f">Familiya
+          <input type="text" id="fam" placeholder="Masalan: Aliyev" autocomplete="family-name" maxlength="30">
         </label>
-        <label class="f">Guruh
-          <input type="text" id="group" placeholder="Masalan: 101-guruh" maxlength="30">
+        <label class="f">Ism
+          <input type="text" id="ism" placeholder="Masalan: Sardor" autocomplete="given-name" maxlength="30">
+        </label>
+        <label class="f">Guruh raqami
+          <input type="text" id="group" placeholder="Masalan: 101" inputmode="numeric" maxlength="6">
         </label>
       </div>
+      <p class="note">Familiya va ismni lotin harflarida, to‘liq va to‘g‘ri yozing. Guruhga faqat raqamini kiriting.</p>
     </div>
 
     <div class="panel" id="topicPanel">
@@ -176,9 +183,9 @@ code.i{font-family:Consolas,"Courier New",monospace;background:#eef2f7;border:1p
     </div>
 
     <div class="panel hide" id="lockedPanel">
-      <h2>O‘qituvchi belgilagan test</h2>
+      <h2>Test haqida</h2>
       <div class="chips" id="lockedInfo"></div>
-      <p class="note">Test sozlamalarini o‘qituvchi belgilagan. Ism va guruhni kiriting, keyin testni boshlang.</p>
+      <p class="note">Savollar 8 ta mavzu bo‘yicha teng taqsimlanadi. Vaqt tugasa, test avtomatik yakunlanadi. Yakunda umumiy ball, foiz va mavzular bo‘yicha natija ko‘rsatiladi.</p>
     </div>
 
     <div class="panel">
@@ -267,13 +274,20 @@ const $ = id => document.getElementById(id);
 let S = null;          // joriy test holati
 let timerId = null;
 const params = new URLSearchParams(location.search);
-const LOCK = params.has("m");   // o'qituvchi havolasi bilan ochilganmi
+const LOCK = true;   // sozlamalar qat'iy: talaba o'zgartira olmaydi
+const FIXED = {count:30, time:30, level:0, reveal:0};
 
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function fmt(s){ // `kod` -> inline kod
   return esc(s).replace(/`([^`]+)`/g,'<code class="i">$1</code>');
 }
 function shuffle(a){a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
+// Lotin harflari, o‘/g‘ apostroflari va chiziqcha; kamida 3 harf
+const NAME_RE=/^(?=(?:.*[A-Za-z]){3})[A-Z][A-Za-z‘’ʻʼ'`\-]+$/;
+function normName(v){
+  v=v.trim().replace(/\s+/g,"").replace(/[’ʻʼ'`]/g,"‘");
+  return v.split("-").map(w=>w?w[0].toUpperCase()+w.slice(1).toLowerCase():w).join("-");
+}
 function lecOf(t){return t.split(".")[0];}
 function gradeOf(p){return p>=86?5:p>=71?4:p>=56?3:2;}
 function gradeColor(g){return g==5?"#059669":g==4?"#2563eb":g==3?"#d97706":"#dc2626";}
@@ -313,11 +327,7 @@ function syncChecks(){
 function chosenTopics(){return [...document.querySelectorAll(".topicCheck:checked")].map(x=>+x.value);}
 
 function readConfig(){
-  if(LOCK){
-    const m = (params.get("m")||"").split(",").map(Number).filter(i=>i>=0&&i<TOPICS.length);
-    return {topics:m, count:+(params.get("n")||25), time:+(params.get("v")??-1), level:+(params.get("q")||0), reveal:+(params.get("j")||0)};
-  }
-  return {topics:chosenTopics(), count:+$("count").value, time:+$("time").value, level:+$("level").value, reveal:+$("reveal").value};
+  return {topics:TOPICS.map((_,i)=>i), ...FIXED};
 }
 function cfgText(c){
   const t = c.time==-1?"har savolga 1 daqiqa":c.time==0?"cheklanmagan":c.time+" daqiqa";
@@ -330,9 +340,8 @@ function applyLock(){
   const c = readConfig();
   $("topicPanel").classList.add("hide"); $("settingsPanel").classList.add("hide"); $("teacherBtn").classList.add("hide");
   $("lockedPanel").classList.remove("hide");
-  $("lockedInfo").innerHTML = cfgText(c).map(x=>`<span class="chip">${esc(x)}</span>`).join("") +
-     c.topics.map(i=>`<span class="chip">${esc(TOPICS[i])}</span>`).join("");
-  $("heroSub").textContent = "O‘qituvchi belgilagan test. Ism va guruhni kiriting, so‘ng testni boshlang.";
+  $("lockedInfo").innerHTML = ["30 ta savol","Vaqt: 30 daqiqa","1–2-ma’ruzalarning barcha mavzularidan aralash","Oson, o‘rtacha va qiyin savollar"].map(x=>`<span class="chip">${esc(x)}</span>`).join("");
+  $("heroSub").textContent = "Ism va guruhingizni kiriting, so‘ng testni boshlang. Savollar ham, javob variantlari ham har safar aralashtiriladi.";
 }
 
 /* Savollarni tanlash: tanlangan mavzular orasida teng taqsimlanadi */
@@ -352,10 +361,15 @@ function qOf(item){return BANK[TOPICS[item.ti]][item.qi];}
 function optText(q,k){return k===0?q.correct:q.wrong[k-1];}
 
 function startTest(){
-  const name=$("name").value.trim().replace(/\s+/g," "), group=$("group").value.trim();
   $("setupErr").textContent="";
-  if(name.split(" ").length<2){$("setupErr").textContent="Familiya va ismingizni to‘liq kiriting (masalan: Aliyev Sardor).";$("name").focus();return;}
-  if(!group){$("setupErr").textContent="Guruhingizni kiriting.";$("group").focus();return;}
+  ["fam","ism","group"].forEach(id=>$(id).classList.remove("bad"));
+  const fam=normName($("fam").value), ism=normName($("ism").value), group=$("group").value.trim();
+  $("fam").value=fam; $("ism").value=ism;
+  const bad=(id,msg)=>{$(id).classList.add("bad");$(id).focus();$("setupErr").textContent=msg;};
+  if(!NAME_RE.test(fam)) return bad("fam","Familiyani to‘liq kiriting: kamida 3 ta harf, faqat lotin harflari (masalan: Aliyev, To‘xtayev).");
+  if(!NAME_RE.test(ism)) return bad("ism","Ismni to‘liq kiriting: kamida 3 ta harf, faqat lotin harflari (masalan: Sardor, G‘ayrat).");
+  if(!/^[0-9]{1,6}$/.test(group)) return bad("group","Guruhga faqat raqam kiriting (masalan: 101).");
+  const name=fam+" "+ism;
   const c = readConfig();
   if(!c.topics.length){$("setupErr").textContent="Kamida bitta mavzuni tanlang.";return;}
   const items = pickQuestions(c);
@@ -445,7 +459,7 @@ function buildPayload(){
     vaqt: mmss(sec) + (S.timeout?" (vaqt tugadi)":""),
     mavzu_boyicha: Object.entries(S.per).sort().map(([t,[a,b]])=>`${t.split(" ")[0]}: ${a}/${b}`).join("; "),
     urinish: S.attempt, tab_almashtirish: S.blur,
-    sozlama: (LOCK?"o‘qituvchi havolasi; ":"")+cfgText(S.cfg).join("; "),
+    sozlama: cfgText(S.cfg).join("; "),
     qurilma: navigator.userAgent.slice(0,150)
   };
 }
@@ -536,6 +550,9 @@ function closeModal(){$("modal").classList.add("hide");}
 
 /* ---------- Hodisalar ---------- */
 $("startBtn").onclick=startTest;
+$("group").addEventListener("input",e=>{e.target.value=e.target.value.replace(/\D/g,"");});
+["fam","ism"].forEach(id=>$(id).addEventListener("input",e=>{const c=e.target.selectionStart;const v=e.target.value.replace(/[^A-Za-z‘’ʻʼ'`\-]/g,"");if(v!==e.target.value){e.target.value=v;}}));
+["fam","ism","group"].forEach(id=>$(id).addEventListener("keydown",e=>{if(e.key==="Enter")startTest();}));
 $("teacherBtn").onclick=teacherLink;
 $("prevBtn").onclick=()=>go(S.cur-1);
 $("nextBtn").onclick=()=>S.cur===S.items.length-1?askFinish():go(S.cur+1);
