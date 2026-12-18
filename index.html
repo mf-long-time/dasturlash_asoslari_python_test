@@ -47,6 +47,10 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .err{color:var(--red);font-size:14px;font-weight:600;min-height:20px;margin-top:8px}
 .hide{display:none!important}
 .err:empty{display:none}
+.rules{background:#f8fafc;border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-top:12px;font-size:14.5px}
+.rules ul{margin:6px 0 0;padding-left:20px}
+.rules li{margin:3px 0}
+.leavebar{background:#fef2f2;color:#991b1b;font-weight:700;border-radius:8px;padding:3px 10px}
 
 /* Test */
 .bar{position:sticky;top:0;z-index:5;background:var(--navy);color:#fff;border-radius:0 0 14px 14px;padding:10px 14px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
@@ -195,7 +199,17 @@ code.i{font-family:Consolas,"Courier New",monospace;background:#eef2f7;border:1p
         <button class="b-main" id="startBtn">Testni boshlash</button>
         <button class="b-ghost" id="teacherBtn">O‘qituvchi uchun havola</button>
       </div>
-      <p class="note">Test davomida boshqa oynaga (tabga) o‘tishlar soni qayd etiladi va natija bilan birga o‘qituvchiga yuboriladi.</p>
+      <div class="rules">
+        <b>Test qoidalari</b>
+        <ul>
+          <li>Test <b>to‘liq ekran</b> rejimida o‘tadi.</li>
+          <li>Boshqa oyna, tab yoki ilovaga (masalan, Gemini, ChatGPT, Telegram) o‘tish qayd etiladi.</li>
+          <li>1- va 2-chiqishda ogohlantirish beriladi. <b>3-chiqishda test avtomatik yakunlanadi</b>, natija “qoidabuzarlik” belgisi bilan o‘qituvchiga yuboriladi.</li>
+          <li>Matnni nusxalash, qo‘yish va sichqonchaning o‘ng tugmasi o‘chirilgan.</li>
+          <li>Chiqishlar soni va testdan tashqarida o‘tkazilgan vaqt o‘qituvchiga ko‘rinadi.</li>
+        </ul>
+        <label class="topic" style="margin-top:8px"><input type="checkbox" id="agree"> <span>Qoidalar bilan tanishdim va ularga roziman</span></label>
+      </div>
       <div id="noScript" class="warn hide">Natijalarni Google Sheets’ga yuborish hali sozlanmagan (SCRIPT_URL bo‘sh). Test ishlaydi, lekin natija faqat ekranda ko‘rinadi.</div>
     </div>
   </section>
@@ -206,6 +220,7 @@ code.i{font-family:Consolas,"Courier New",monospace;background:#eef2f7;border:1p
       <span class="who" id="who"></span>
       <span class="sp"></span>
       <span id="answered"></span>
+      <span class="leavebar hide" id="leaveInfo"></span>
       <span class="timer" id="timer"></span>
       <div class="prog"><div id="progFill"></div></div>
     </div>
@@ -370,6 +385,7 @@ function startTest(){
   if(!NAME_RE.test(ism)) return bad("ism","Ismni to‘liq kiriting: kamida 3 ta harf, faqat lotin harflari (masalan: Sardor, G‘ayrat).");
   if(!/^[0-9]{1,6}$/.test(group)) return bad("group","Guruhga faqat raqam kiriting (masalan: 101).");
   const name=fam+" "+ism;
+  if(!$("agree").checked){$("setupErr").textContent="Testni boshlash uchun qoidalar bilan tanishganingizni belgilang.";return;}
   const c = readConfig();
   if(!c.topics.length){$("setupErr").textContent="Kamida bitta mavzuni tanlang.";return;}
   const items = pickQuestions(c);
@@ -378,15 +394,15 @@ function startTest(){
   att[key]=(att[key]||0)+1; localStorage.setItem(ATT,JSON.stringify(att));
   const limit = c.time==-1 ? items.length*60 : c.time*60;
   S = {name, group, cfg:c, items, ans:Array(items.length).fill(-1), flag:Array(items.length).fill(false),
-       cur:0, start:Date.now(), limit, blur:0, attempt:att[key], done:false};
-  save(); showQuiz();
+       cur:0, start:Date.now(), limit, blur:0, away:0, awayFrom:0, attempt:att[key], done:false};
+  save(); enterFS(); showQuiz();
 }
 
 /* ---------- Test sahifasi ---------- */
 function showQuiz(){
   $("setup").classList.add("hide"); $("result").classList.add("hide"); $("quiz").classList.remove("hide");
   $("who").textContent = `${S.name} · ${S.group}`;
-  renderGrid(); renderQ(); tick();
+  renderGrid(); renderQ(); tick(); updLeave();
   clearInterval(timerId); timerId=setInterval(tick,1000);
 }
 function renderQ(){
@@ -435,9 +451,10 @@ function askFinish(){
 }
 
 /* ---------- Natija ---------- */
-function finish(timeout){
+function finish(timeout, cheat){
   if(S.done) return;
-  S.done=true; S.end=Date.now(); S.timeout=!!timeout; clearInterval(timerId);
+  S.done=true; S.end=Date.now(); S.timeout=!!timeout; S.cheat=!!cheat; clearInterval(timerId);
+  closeModal(); exitFS();
   const per={}; let ok=0;
   S.items.forEach((it,i)=>{
     const r = S.ans[i]>=0 && it.order[S.ans[i]]===0;
@@ -456,9 +473,9 @@ function buildPayload(){
     ism: S.name, guruh: S.group,
     mavzular: S.cfg.topics.map(i=>TOPICS[i].split(" ")[0]).join(", "),
     savollar: S.items.length, togri: S.ok, foiz: S.pct, baho: gradeOf(S.pct),
-    vaqt: mmss(sec) + (S.timeout?" (vaqt tugadi)":""),
+    vaqt: mmss(sec) + (S.cheat?" (QOIDABUZARLIK: test majburan yakunlandi)":S.timeout?" (vaqt tugadi)":""),
     mavzu_boyicha: Object.entries(S.per).sort().map(([t,[a,b]])=>`${t.split(" ")[0]}: ${a}/${b}`).join("; "),
-    urinish: S.attempt, tab_almashtirish: S.blur,
+    urinish: S.attempt, tab_almashtirish: S.blur ? `${S.blur} marta chiqdi, tashqarida ${mmss(S.away)}${S.cheat?" — QOIDABUZARLIK":""}` : "0",
     sozlama: cfgText(S.cfg).join("; "),
     qurilma: navigator.userAgent.slice(0,150)
   };
@@ -470,7 +487,8 @@ function showResult(){
   $("pct").textContent=S.pct+"%";
   $("scoreText").textContent=`${S.name}: ${S.ok} / ${S.items.length} to‘g‘ri javob`;
   $("gradeText").textContent=`Baho: ${g}`; $("gradeText").style.background=col+"22"; $("gradeText").style.color=col;
-  $("resMeta").textContent=`Sarflangan vaqt: ${S.payload.vaqt} · Urinish: ${S.attempt}-chi · Tabga o‘tishlar: ${S.blur}`;
+  $("scoreText").insertAdjacentHTML("afterend", S.cheat?`<div class="warn" style="margin:6px 0">Test 3 marta chiqilgani sababli majburan yakunlandi. Bu o‘qituvchiga “qoidabuzarlik” sifatida yuborildi.</div>`:"");
+  $("resMeta").textContent=`Sarflangan vaqt: ${S.payload.vaqt} · Urinish: ${S.attempt}-chi · Testdan chiqishlar: ${S.blur}`;
   const rows=Object.entries(S.per).sort();
   $("byTopic").innerHTML=rows.map(([t,[a,b]])=>{const p=Math.round(a/b*100),c=gradeColor(gradeOf(p));
     return `<div class="tbar"><div class="lbl"><span>${esc(t)}</span><span>${a}/${b} · ${p}%</span></div>
@@ -521,7 +539,8 @@ function tryResume(){
   $("resumeBox").classList.remove("hide");
   $("resumeBox").innerHTML=`<b>${esc(old.name)}</b>, sizda tugallanmagan test bor (${old.ans.filter(x=>x>=0).length}/${old.items.length} javob).
     <div class="btns"><button class="b-main" id="resumeBtn">Davom ettirish</button><button class="b-red" id="dropBtn">Bekor qilish</button></div>`;
-  $("resumeBtn").onclick=()=>{S=old; showQuiz();};
+  $("resumeBtn").onclick=()=>{S=old; S.blur++; S.awayFrom=0; save(); enterFS(); showQuiz();
+    if(S.blur>=MAX_LEAVES) finish(false,true); else afterLeave("Sahifa yopilgan yoki yangilangan edi.");};
   $("dropBtn").onclick=()=>{localStorage.removeItem(STORE); $("resumeBox").classList.add("hide");};
 }
 
@@ -559,7 +578,64 @@ $("nextBtn").onclick=()=>S.cur===S.items.length-1?askFinish():go(S.cur+1);
 $("flagBtn").onclick=()=>{S.flag[S.cur]=!S.flag[S.cur]; save(); renderQ();};
 $("finishBtn").onclick=askFinish;
 $("againBtn").onclick=()=>{localStorage.removeItem(STORE); S=null; $("result").classList.add("hide"); $("setup").classList.remove("hide"); window.scrollTo({top:0});};
-document.addEventListener("visibilitychange",()=>{if(S&&!S.done&&document.hidden){S.blur++;save();}});
+/* ---------- Xavfsizlik: chiqishni aniqlash ---------- */
+const MAX_LEAVES = 3;
+let awayNow = false;
+function active(){return S && !S.done && !$("quiz").classList.contains("hide");}
+function leaveStart(){
+  if(!active() || awayNow) return;
+  awayNow = true; S.blur++; S.awayFrom = Date.now(); save();
+  if(S.blur >= MAX_LEAVES){ S.away += 0; finish(false, true); }
+}
+function leaveEnd(){
+  if(!awayNow) return;
+  awayNow = false;
+  if(S && S.awayFrom){ S.away += (Date.now()-S.awayFrom)/1000; S.awayFrom = 0; save(); }
+  if(active()) afterLeave();
+}
+function afterLeave(extra){
+  updLeave();
+  const left = MAX_LEAVES - S.blur;
+  modal("⚠ Siz testdan chiqdingiz!",
+    `<p>${extra?esc(extra)+" ":""}Boshqa oyna yoki ilovaga o‘tish qayd etildi: <b>${S.blur} / ${MAX_LEAVES}</b>.</p>
+     <p>${left<=1?"<b>Yana bir marta chiqsangiz, test avtomatik yakunlanadi</b> va natija qoidabuzarlik bilan yuboriladi.":"Yana "+left+" marta chiqsangiz, test yakunlanadi."}</p>`,
+    [["Testga qaytish","b-main",()=>{closeModal(); enterFS();}]]);
+}
+function updLeave(){
+  if(!S) return;
+  $("leaveInfo").classList.toggle("hide", !S.blur);
+  $("leaveInfo").textContent = `Chiqishlar: ${S.blur}/${MAX_LEAVES}`;
+}
+document.addEventListener("visibilitychange",()=>{document.hidden?leaveStart():leaveEnd();});
+window.addEventListener("blur",()=>leaveStart());
+window.addEventListener("focus",()=>leaveEnd());
+window.addEventListener("pagehide",()=>{if(active()){save();}});
+
+/* To'liq ekran */
+function enterFS(){
+  const el=document.documentElement;
+  try{ const r=(el.requestFullscreen||el.webkitRequestFullscreen)?.call(el); if(r&&r.catch) r.catch(()=>{}); }catch(e){}
+}
+function exitFS(){
+  try{ if(document.fullscreenElement) document.exitFullscreen().catch(()=>{}); }catch(e){}
+}
+document.addEventListener("fullscreenchange",()=>{
+  if(!document.fullscreenElement && active() && !awayNow){
+    // to'liq ekrandan chiqish ham chiqish hisoblanadi
+    leaveStart(); if(!S.done){ awayNow=false; S.awayFrom=0; afterLeave("To‘liq ekran rejimidan chiqildi."); }
+  }
+});
+
+/* Nusxalash va qo'yishni taqiqlash */
+["copy","cut","paste","dragstart","selectstart"].forEach(ev=>document.addEventListener(ev,e=>{
+  if(active() && !(e.target.tagName==="INPUT")) e.preventDefault();
+}));
+document.addEventListener("keydown",e=>{
+  if(!active()) return;
+  const k=e.key.toLowerCase();
+  if((e.ctrlKey||e.metaKey) && ["c","x","v","a","p","s","u","f"].includes(k)) e.preventDefault();
+  if(k==="f12") e.preventDefault();
+}, true);
 document.addEventListener("keydown",e=>{
   if(!S||S.done||$("quiz").classList.contains("hide")||!$("modal").classList.contains("hide")) return;
   if(e.target.tagName==="INPUT") return;
